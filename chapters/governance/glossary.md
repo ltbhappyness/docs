@@ -5,7 +5,7 @@ description: "project-internal terms in one place."
 tags: [design-spec]
 generated:
   by: process:ltbh-vedam
-  at: 2026-11-18T22:35:00+05:30
+  at: 2026-11-26T22:30:00+05:30
 ---
 
 # 16. Glossary
@@ -34,7 +34,7 @@ Project-internal terms, kept in one place to avoid drift. The node’s words are
 
 **Chapter** — per-subject, single-writer, signed git repo; identity container and content namespace.
 
-**Class A / B / C / D / E** — a letter in `.config` that selects how the libraries are built. A is the full host libraries, all ordinary links, and the daemon. It is not a different call shape. B is the same host shape as A. It is not a second protocol. C is the default host: a queue, TCP, and the local socket, plus the daemon. It does not include the compiler path. D is the host libraries with the byte links off. It does not listen on a queue or a socket. E is a WebAssembly build of the libraries, with no daemon, no lock, and no byte links. It does not run on the machine that merely hosts the page.
+**Profile A / B / C / D / E** — a letter in `.config` that selects how the libraries are built. A is the full host libraries, all ordinary links, and the daemon. It is not a different call shape. B is the same host shape as A. It is not a second protocol. C is the default host: the unix socket, TCP, and the local call, plus the daemon. It does not include the compiler path. D is the host libraries with the byte links off. It does not listen on a socket. E is a WebAssembly build of the libraries, with no daemon, no lock, and no byte links. It does not run on the machine that merely hosts the page. A vertical stays a class.
 
 **Collective** — overlay compute group (vedam-ccl). Create is opt-in; not implied by System create.
 
@@ -44,7 +44,7 @@ Project-internal terms, kept in one place to avoid drift. The node’s words are
 
 ## D
 
-**Datastore** — git vtable (libgit2; Class E: libgit2-in-WASM).
+**Datastore** — git vtable (libgit2; profile E: libgit2-in-WASM).
 
 **Designated host** — validator selected by $H(\text{sender}, \text{app}, \text{repo}, \text{epoch})$ to sequence ingress; **never** the submitter's own instance; **never** called master.
 

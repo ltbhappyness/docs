@@ -6,7 +6,7 @@ tags: [design-spec]
 status: draft
 generated:
   by: process:ltbh-vedam
-  at: 2026-11-18T22:35:00+05:30
+  at: 2026-11-26T22:30:00+05:30
 ---
 
 # 14. Open questions
@@ -35,7 +35,7 @@ Decisions the project has deferred. Each is promoted into its parent chapter whe
 
 **Platform socket category.** Move TCP / Unix-socket helpers behind `vplatform_*` when the temporary HTTP path is replaced or kept. Parent: HLA layering.
 
-**Class E split-architecture.** WASM libraries vs helper node vs both; dynamic linking in the browser. Parent: HLA + cluster A.
+**Profile E split-architecture.** WASM libraries vs helper node vs both; dynamic linking in the browser. Parent: HLA + cluster A.
 
 **Erasure on a content-addressed log.** CRAB, hashes-only ledger, machine unlearning. Parent: Part V (short note) and bill of rights.
 
@@ -85,7 +85,7 @@ Decisions the project has deferred. Each is promoted into its parent chapter whe
 
 **Overlay CCL spec.** Mapping Send/Recv + multicast-like onto NVLink/UEC/libfabric/IB when present.
 
-**Class E dynamic linking.** WASM component model vs static subset.
+**Profile E dynamic linking.** WASM component model vs static subset.
 
 ---
 

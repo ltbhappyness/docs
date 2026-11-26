@@ -1,7 +1,7 @@
 ---
 type: Chapter
 title: Design
-description: One message, three links, and the Wait-Die lock of one Vedam node.
+description: One message, three links, the carrier array, and the Wait-Die lock of one Vedam node.
 tags: [design-spec]
 sources:
   - id: ww-mutex
@@ -9,7 +9,7 @@ sources:
     title: Wound/Wait deadlock-proof mutex design
 generated:
   by: process:ltbh-vedam
-  at: 2026-11-18T22:35:00+05:30
+  at: 2026-11-26T21:40:00+05:30
 ---
 
 # 2. Design
@@ -134,7 +134,7 @@ vedam/
   .config                     committed selection for a normal configure
   config/
     config.schema.yaml        legal options
-    defconfig.class-a … e     samples used only by tests, via a bypass
+    defconfig.profile-a … e   samples used only by tests, via a bypass
   include/
     vi/                       application-facing types and calls
     vii/                      internal call, class table, dispatch declaration
@@ -171,11 +171,14 @@ Layering is enforced by a test that reads includes.
 | Folder | May include |
 |--------|-------------|
 | `src/platform` | `platform/` |
-| `src/ds`, `src/util` | its own headers, `platform/`, `vi/types.h` |
+| `src/ds` | `ds/`, `platform/`, `api/vi/types.h` |
+| `src/events` | `events/`, `ds/`, `platform/`, `api/vi/types.h` |
+| `src/bus` | `bus/`, `ds/`, `platform/`, `api/vi/types.h` |
+| `src/util` | `util/`, `events/`, `platform/`, `api/vi/types.h` |
 | `src/lock` | `lock/`, `ds/`, `util/`, `platform/`, `vii/types.h`, `vii/meta.h`, `core/node.h` |
-| `src/lib` | `lib/`, `util/`, `platform/`, `vi/types.h`, `vi/class/*`, `vii/types.h`, `core/node.h` |
+| `src/lib` | `lib/`, `util/`, `platform/`, `api/vi/types.h`, `api/vi/class/*`, `vii/types.h`, `core/node.h` |
 | `src/via` | `vii/`, `lib/`, `lock/store.h`, `util/`, `platform/`, `core/node.h` |
-| `src/va` | `vi/class/*`, `vii/` |
+| `src/va` | `api/vi/class/`, `vii/`, `util/log.h`, `util/trace.h`, `core/node.h` |
 | `src/vta` | `vti/`, `vii/`, `lock/store.h`, `ds/`, `util/`, `platform/`, `core/node.h`, protobuf |
 | `src/core` | anything under `include/` |
 
@@ -183,7 +186,7 @@ Layering is enforced by a test that reads includes.
 
 ### 2.2.4 What the platform layer is
 
-`vplatform_*` is the only spelling the rest of the tree uses for the operating system. The bodies are POSIX and live under `src/platform/posix/`. Callers do not include `<pthread.h>` or `<mqueue.h>`.
+`vplatform_*` is the only spelling the rest of the tree uses for the operating system. The bodies are POSIX and live under `src/platform/posix/`. Callers do not include `<pthread.h>`.
 
 | Helper | Duty |
 |--------|------|
@@ -192,7 +195,6 @@ Layering is enforced by a test that reads includes.
 | thread | Create and join. Used by fillings that have a receive pool. |
 | sleep | Block when a restart must wait for a lock to be busy, instead of spinning. |
 | futex | Sleep and wake on one integer. This is what wwlock's park callbacks call on a host build. |
-| mq | POSIX message queue open, receive, send, close. Compiled only when the present datagram filling of the inter-process link is on. |
 | env | `getenv`. Not used to choose a transport. |
 | process | Become a daemon. Used by **vedamd** when that program is built. |
 
@@ -220,8 +222,10 @@ The one header that calls a transport hook outside the transport tree is `includ
 
 | Path | Static library | Enters the call at |
 |------|----------------|--------------------|
-| `src/platform` | `vedam_platform` | Not a call step. Memory, wait, queue, process. |
-| `src/ds` | `vedam_ds` | Not a call step. Hash and list used by the map. |
+| `src/platform` | `vedam_platform` | Not a call step. Memory, thread, wait, process. |
+| `src/ds` | `vedam_ds` | Not a call step. Hash, list, and the ring. |
+| `src/events` | `vedam_events` | Event queues on the ring. |
+| `src/bus` | `vedam_bus` | One ring per priority, with pipeline credit. |
 | `src/util` | `vedam_util` | Collapse, put, log, trace. |
 | `src/lock` | `vedam_lock` | `vedam_lock_invoke`, or the empty map. |
 | `src/lib` | `vedam_lib` | `vii_body_fn`. |
@@ -403,7 +407,7 @@ The schema is the menu of legal options. `.config` is the selection. Sample file
 
 ### 2.3.6 The published message
 
-The inter-process link and the remote link publish one protobuf message, `vedam.v1.Message`, on whichever byte filling the build compiled. The request and the reply are that one message. There is no second reply type. The local link, the inter-process link, and the remote link are each the five hooks in section 2.6. The queue frame and the hand-written length prefix are present fillings a build may leave unused. gRPC is a remote procedure call that writes a length in front of the message. Connect carries the same service and method on an ordinary web request. Those two forms are the direction for the remote link.
+The inter-process link and the remote link publish one protobuf message, `vedam.v1.Message`. The request and the reply are that one message. There is no second reply type. The local link, the inter-process link, and the remote link are each the five hooks in section 2.6. The inter-process record is the 16-byte class UUID, the verb, and one gRPC message. The host copies that record and does not read its fields. gRPC is a remote procedure call that writes a length in front of the message. Connect carries the same service and method on an ordinary web request. Those two forms replace the present fillings later and call the same entry.
 
 | Field | Number | Contents |
 |-------|--------|----------|
@@ -910,7 +914,8 @@ A TCP listen logs the bound address on its own line when listen succeeds. A Unix
 | Thread | Started by | Blocks in | Exits when |
 |--------|------------|-----------|------------|
 | Application, or `vedamd`'s main | The process | `pause` in the daemon, or the application's own loop | Signal, then deinit |
-| Queue worker, four of them | Queue listen | `poll` on the wake pipe and the queue | Stop flag, or a poll or receive error that is not a retry |
+| Unix-socket listen thread | Unix-socket listen | `poll` on the wake pipe and the listen socket | Stop flag, or a poll error that is not a retry |
+| Unix-socket connection thread | Accept of one peer | Read, dispatch, encode, write on that connection | The peer closes, or a read or write fails |
 | HTTP listen thread | Pool start | `poll` on the wake pipe, and on the listen socket when a slot is free | Stop flag, or a poll error that is not `EINTR` |
 | HTTP worker, four of them | Pool start | `poll` on its kick pipe, then `handle_client` which reads the socket | Stop, after the current client loop ends |
 
@@ -927,7 +932,7 @@ Deinit runs on the thread that calls it. It closes descriptors, and close stops 
 | Browser | The visitor's tab | none | local only in the present WebAssembly list | The browser engine |
 | File host | None | none | none | Nobody |
 
-The WebAssembly link does not include `thread.c` or `futex.c`. It exports `vedam_init`. It does not pass a thread flag and does not request a standalone module, because a standalone module is not what `WebAssembly.instantiate` loads. The test page under `tests/wasm` fetches the module, supplies the two imports the compiler's runtime asks for (`fd_write` and heap growth), runs constructors if they were exported, and calls `vedam_init`. That page is a proof of the call. It is not a product site. The compiler itself is not in this repository. Configure finds `emcc` on `PATH` or uses the path given as `-DVEDAM_EMCC`. If neither exists, class E configure fails and names `emcc`.
+The WebAssembly link does not include `thread.c` or `futex.c`. It exports `vedam_init`. It does not pass a thread flag and does not request a standalone module, because a standalone module is not what `WebAssembly.instantiate` loads. The test page under `tests/wasm` fetches the module, supplies the two imports the compiler's runtime asks for (`fd_write` and heap growth), runs constructors if they were exported, and calls `vedam_init`. That page is a proof of the call. It is not a product site. The compiler itself is not in this repository. Configure finds `emcc` on `PATH` or uses the path given as `-DVEDAM_EMCC`. If neither exists, profile E configure fails and names `emcc`.
 
 ### 2.5.7 Placements of the same libraries
 
@@ -985,7 +990,7 @@ A bool that is on is `KEY=y`. A bool that is off is a line of the form `# KEY is
 
 The generated header is forced into every translation unit of a module. A filling `.c` file is added to the module only when its flag is 1, and the file itself is wrapped so a stray compile still sees an empty translation unit when the flag is 0. The HTTP helpers are compiled when either TCP or the Unix-domain flag is on, because both call them. The TCP operations file is compiled only when TCP is on.
 
-The node-class letter is an enumeration in the same file. It is recorded in the header as a number and as a letter macro. It does not, by itself, turn flags on. The flags in the same file do that. The sample files under `config/` are the letters written out so a test can pass one as a bypass. The root build file does not name them.
+The node-profile letter is an enumeration in the same file. It is recorded in the header as a number and as a letter macro. It does not, by itself, turn flags on. The flags in the same file do that. The sample files under `config/` are the letters written out so a test can pass one as a bypass. The root build file does not name them.
 
 One integer in the schema is an instruction ceiling. The default is one million. The legal range is 1 through one billion. The header stores it. No digest includes it. Nothing in the present bodies reads it to run a program. A bool that would turn an in-process engine on is rejected at configure. The engine is not in the tree.
 
@@ -997,33 +1002,35 @@ The lock module's own build either compiles the wrapper and the map and links ww
 
 ```text
 libvedam.so
-  platform  memory, string, thread, sleep, futex, mq if on, env, process
-  ds        list, stack, queue, hash, index, singleton
+  platform  memory, string, thread, sleep, futex, env, process
+  ds        list, stack, queue, hash, index, singleton, ring
+  events    event queues on the ring
+  bus       one ring per priority, with pipeline credit
   util      attr, log, trace
   lock      map and wrapper, or the empty map
   lib       one body per row the selection compiled
   via       class table, verb check, dispatch
   va        northbound adapters
-  vta       inproc, plus each filling the flags compiled
+  vta       inproc, unix socket, host, plus each remote filling the flags compiled
   core      init and deinit
   wwlock    inside the .so when Wait-Die is on
 ```
 
-### 2.5.13 The five sample selections
+### 2.5.13 The five sample profiles
 
-The committed `.config` is letter C. The other letters exist as sample files so a test can pass a bypass. They do not change which slot index means local, inter-process, or remote. They change which tables are compiled.
+The committed `.config` is profile C. The other letters exist as sample files so a test can pass a bypass. They do not change which link is local, inter-process, or remote. They change which carriers are compiled. A profile is the build letter. A vertical stays a class.
 
-| Letter | Queue | TCP | Unix-domain | Second remote hook | Wait-Die | Daemon |
-|--------|-------|-----|-------------|--------------------|----------|--------|
-| A | on | on | on | off | on | on |
-| B | on | on | on | off | on | on |
-| C | on | on | on | off | on | on |
-| D | off | off | off | off | on | on |
-| E | off | off | off | off | off | off |
+| Profile | Unix socket | TCP | Wait-Die | Daemon |
+|---------|-------------|-----|----------|--------|
+| A | on | on | on | on |
+| B | on | on | on | on |
+| C | on | on | on | on |
+| D | off | off | on | on |
+| E | off | off | off | off |
 
-A and B match C on every filling and on the lock. A and B compile the same optional rows. Letter C leaves the plugin row out. D keeps the lock and the daemon and compiles no byte filling, so init opens only the local listener and the log line is `ipc=0 remote=0`. E compiles no byte filling, no Wait-Die, and no daemon. Its product is the wasm module, and dispatch uses the depth counter.
+A and B match C on the carriers and on the lock. A and B compile the same optional rows. Profile C leaves the plugin row out. D keeps the lock and the daemon and compiles no byte carrier, so init opens only the local listener and the log line is `ipc=0 remote=0`. E compiles no byte carrier, no Wait-Die, and no daemon. Its product is the wasm module, and dispatch uses the depth counter.
 
-On A, B, and C the queue flag and the Unix-domain flag are both on. Slot 1 still has one table. Init assigns the queue first, and the Unix-domain table is not installed in that slot. The HTTP helpers are compiled, because either flag turns them on, and the TCP operations table is installed in slot 2. A process built from letter C therefore listens on a POSIX queue and on `127.0.0.1:0`. It does not also listen on `/tmp/vedamd.<pid>.sock`. That path is what slot 1 uses only when the queue flag is off and the Unix-domain flag is on. Compiling a filling and listening with it are two different facts. The table above is the flags. Section 2.6.3 is which flag wins the slot.
+On A, B, and C the unix socket is the inter-process carrier and the present gRPC listener is the remote carrier. A process built from profile C listens on the unix socket described in section 2.6.6 and on `127.0.0.1:0`. Connect is not a second remote slot.
 
 On every letter the second remote hook is off, and the engine switch is off. Configure rejects a selection that turns the engine switch on. The instruction-ceiling integer keeps its default unless a selection sets it. None of these samples set it, so the header stores one million.
 
@@ -1039,7 +1046,7 @@ Neither facility is a link. A deployment that wants the lines captures the proce
 
 ### 2.5.15 Tests and the example
 
-Tests are not part of the installed product. They link the libraries and run under one build directory. A class sample is a reconfigure of that same directory with a bypass file, not a second build tree. The layering test reads include lines and fails when a folder includes a header the table in section 2.2.3 does not allow. The lock tests take shared and exclusive holds and force a younger attempt to restart. The codec tests round-trip a message through the protobuf encode and the five-byte prefix. The filling tests open a queue or a TCP socket in-process and check the status that comes back. The attribute tests check collapse, the room rule, and the write watch. The container tests check the hash, the list, the stack, and the queue. The configuration test reads a sample selection, including the line that turns a flag off, and checks the generated header. The browser page fetches the wasm module, supplies the two runtime imports, and calls `vedam_init`.
+Tests are not part of the installed product. They link the libraries and run under one build directory. A profile sample is a reconfigure of that same directory with a bypass file, not a second build tree. The layering test reads include lines and fails when a folder includes a header the table in section 2.2.3 does not allow. The lock tests take shared and exclusive holds and force a younger attempt to restart. The codec tests round-trip a message through the protobuf encode and the five-byte prefix. The filling tests open a unix socket or a TCP socket in-process and check the status that comes back. The attribute tests check collapse, the room rule, and the write watch. The container tests check the hash, the list, the stack, the queue, and the ring. The configuration test reads a sample selection, including the line that turns a flag off, and checks the generated header. The browser page fetches the wasm module, supplies the two runtime imports, and calls `vedam_init`.
 
 The examples directory holds one small program that includes the public headers and calls a verb. It is built on a host configure. It is not linked into `libvedam.so`, and it is not part of the wasm module.
 
@@ -1051,13 +1058,13 @@ A node has three links, and no fourth. They are local, inter-process, and remote
 
 Link 0 stays inside the process. The caller's thread is the connection. The message is not copied onto a socket.
 
-Link 1 is inter-process. The other side is another process on the same machine. The link does not name the bytes. A queue is one present filling. A local socket is another. A later filling replaces the operations table and keeps the index. A build may leave a present filling unused.
+Link 1 is inter-process. The other side is another process on the same machine. The present filling is the unix socket in section 2.6.6. A later filling replaces the operations table and keeps the link. A build may leave that filling unused.
 
 Link 2 is remote. The other side is a procedure call: the caller names a service and a method and sends one message. Two public forms of that call are the direction for this link. gRPC is a remote procedure call in which the message is preceded by its length, and a stock client already knows the service and the method. Connect is the same service and method carried on an ordinary web request, so a client that is not a gRPC library can still call. Vedam takes that shape for the remote link. It does not take a vendor library, a fee, or a token from those projects. The hand-written length-prefixed framing in the tree, and the Connect table whose hooks still return not implemented, are fillings that let the hook be exercised. They are not the deployment choice. A build can leave them unused when a gRPC or Connect filling occupies the same link.
 
 Every link uses one operations table: close, listen, accept, connect, and call. `vedam_node_call` is the only send. A non-local send while a Wait-Die attempt holds locks returns failed precondition. The message on every link is `vi_msg_t`. A filling encodes it and decodes it. It does not invent a second message for one row.
 
-The subsections that follow name the fillings compiled today, including their bytes, so a reader can see what the hook does in this tree. Those bytes are not a promise that a later filling will use a queue or the hand-written framing.
+The subsections that follow name the fillings compiled today, including their bytes, so a reader can see what the hook does in this tree. A later filling calls the same entry. It does not invent a second message.
 
 ### 2.6.1 Opening a descriptor
 
@@ -1067,31 +1074,29 @@ The subsections that follow name the fillings compiled today, including their by
 
 `vti_listen`, `vti_accept`, `vti_connect`, and `vti_call` are thin. Each rejects a null descriptor or a null function pointer with invalid parameter, then calls the table. `vti_call` is `vedam_node_call`, so the attempt check happens before the filling runs. `vti_close` ignores a null descriptor, calls close when the pointer is set, and always frees the descriptor.
 
-| Hook | Local | Inter-process, datagram | Remote, length-prefixed | Inter-process, local socket | Remote, Connect |
-|------|-------|-------|-----|-------------|--------------------|
-| close | Free the context | Stop workers, close and unlink the queues | Stop the pool, close the socket | Stop the pool, close the socket, unlink the path | Success, no socket |
-| listen | Allocate a context, set the listening flag, ignore the address | Create the queue, start four workers | Bind, start the pool, allocate four codec workspaces | Bind, start the pool | Not implemented |
-| accept | Not implemented | Not implemented | Not implemented. The pool accepts. | Not implemented. The pool accepts. | Not implemented |
-| connect | Allocate a context. The address is ignored. | Open the peer send-only and a private reply queue | Parse `host:port`, one TCP connect | Not implemented in this slice | Not implemented |
-| call | `vii_dispatch` on this thread | Pack, send, poll the reply for 5000 ms | Encode, HTTP exchange, decode, keep the socket | Not implemented in this slice | Not implemented |
+| Hook | Local | Inter-process, unix socket | Remote, length-prefixed | Remote, Connect |
+|------|-------|----------------------------|-------------------------|-----------------|
+| close | Free the context | Stop the listen thread, close live connections, unlink the path | Stop the pool, close the socket | Success, no socket |
+| listen | Allocate a context, set the listening flag, ignore the address | Bind the stream socket, start the listen thread | Bind, start the pool, allocate four codec workspaces | Not implemented |
+| accept | Not implemented | Start a connection thread for the accepted socket | Not implemented. The pool accepts. | Not implemented |
+| connect | Allocate a context. The address is ignored. | Connect the stream socket, give the descriptor its own buffer | Parse `host:port`, one TCP connect | Not implemented |
+| call | `vii_dispatch` on this thread | Write the UUID, the verb, and one gRPC message; read the reply | Encode, HTTP exchange, decode, keep the socket | Not implemented |
 
 Local listen logs `inproc listen stays on the caller thread`. There is no second thread to forget. Local accept is not implemented because there is nobody to accept. A sender and the node share the process. Connect on the local slot still allocates a context so a descriptor from `vti_connect` has a non-null `ctx` and a matching close. Call does not read that context. It dispatches the message it was given.
 
 The listening descriptors in `vedam_t.rx` are the ones init opened. They stay open until deinit. A sender descriptor is not stored there. The caller that connected it closes it. A subscribe registration does not hang a descriptor on the node. If a body needs a peer again, it opens or keeps a descriptor of its own, and it does not send on it while an attempt is held.
 
-`vti_open` does not listen and does not connect. A descriptor fresh from open has a table and a link and a null context. Listen or connect fills the context. Call on a descriptor that was never connected is the filling's problem: the queue call rejects a null context, and the TCP call rejects a socket that is not connected. The local call ignores the context and dispatches anyway. A local descriptor that was opened and never connected still delivers the verb. That is safe because the local filling has no peer to be unready for. It is also why tests can call the local slot without a connect. A queue or TCP test cannot.
+`vti_open` does not listen and does not connect. A descriptor fresh from open has a table and a link and a null context. Listen or connect fills the context. Call on a descriptor that was never connected is the filling's problem: the unix-socket call rejects a null context, and the TCP call rejects a socket that is not connected. The local call ignores the context and dispatches anyway. A local descriptor that was opened and never connected still delivers the verb. That is safe because the local filling has no peer to be unready for. It is also why tests can call the local slot without a connect. A unix-socket or TCP test cannot.
 
-Deinit closes `rx` from slot 2 down to slot 0. A null slot is skipped inside `vti_close`. Closing the local listener frees its context and does not stop a thread. Closing the queue listener sets the stop flag, writes the wake pipe, joins the four workers, and unlinks the name. Closing the TCP listener stops the pool and closes the listen socket. Workers that are inside `handle_client` return when the peer closes or the read fails. Stop wakes the listen thread so it stops accepting. A worker already in a request finishes that request.
+Deinit closes `rx` from slot 2 down to slot 0. A null slot is skipped inside `vti_close`. Closing the local listener frees its context and does not stop a thread. Closing the unix-socket listener sets the stop flag, writes the wake pipe, joins the listen thread and live connections, and unlinks the path. Closing the TCP listener stops the pool and closes the listen socket. Workers that are inside `handle_client` return when the peer closes or the read fails. Stop wakes the listen thread so it stops accepting. A worker already in a request finishes that request.
 
 The operations tables are process-lifetime constants. `vti_inproc_ops` and the other `vti_*_ops` objects are not allocated. Init stores their addresses. `vti_open` copies the address into the descriptor. Two descriptors on the same slot share one table and do not share a context.
-
-The local-socket column is a listen door only. Its connect and call hooks return not implemented and do not open a client socket. A sender on the inter-process link uses whichever filling that link actually has. The listen side of this filling still accepts, and its worker still runs the temporary framing. The missing codec workspace in section 2.6.16 is why that worker answers with digit 12 and an empty body: the length-prefixed listen on the remote link allocates a workspace per worker, and this listen does not.
 
 `vti_open` fails closed. A null node, a link outside 0, 1, and 2, or a null operations pointer returns a null descriptor. The caller does not get a descriptor that would crash on the first hook. `vti_listen` on a descriptor whose table has a null listen pointer returns invalid parameter rather than skipping the call. The same is true of accept, connect, and the call hook inside `vedam_node_call`. A table that is present and whose hook returns not implemented is a different outcome: the descriptor was valid, and this slice has not filled that direction.
 
 Init never calls accept or connect. It calls listen on each slot whose table is non-null. A sender is a later `vti_open` plus `vti_connect` by the application or by a body that has already dropped its locks. The node does not keep a pool of sender descriptors. There is no cache of "the" remote peer. Each sender is explicit.
 
-A descriptor's link field is copied from the slot index at open and is not changed by connect. That field is what `vedam_node_call` tests. A local descriptor is link 0 even if someone passed a network address to a hook that ignores the address. A descriptor opened on the inter-process link is link 1 even when its present filling is a queue on the same machine. The test is the slot, not the bytes of the address. Putting that queue name on a remote descriptor does not make the send legal during an attempt. The link says remote, and the attempt check refuses it.
+A descriptor's link field is copied from the slot index at open and is not changed by connect. That field is what `vedam_node_call` tests. A local descriptor is link 0 even if someone passed a network address to a hook that ignores the address. A descriptor opened on the inter-process link is link 1 even when its present filling is a unix socket on the same machine. The test is the slot, not the bytes of the address. Putting that socket path on a remote descriptor does not make the send legal during an attempt. The link says remote, and the attempt check refuses it.
 
 Close is the owner's job. The listen descriptors are owned by the node, and deinit closes them. A descriptor returned to an application is owned by that application. Closing a descriptor twice is a free of memory the first close already freed. The functions do not detect that. One open, one close.
 
@@ -1103,15 +1108,13 @@ The conditions below name the fillings this tree can compile today. They are not
 
 | Condition today | Inter-process table today | Address today |
 |-----------------|---------------------------|----------------|
-| Datagram filling on | POSIX message queue | `/vedam.` plus the process id |
-| Datagram filling off, local-socket filling on | Local socket, temporary framing | `/tmp/vedamd.` plus the process id plus `.sock` |
-| Both off | none | none |
+| Unix socket on | Stream socket | `$XDG_RUNTIME_DIR/vedam/vedamd.sock`, or `/tmp/vedam-<uid>/vedamd.sock` |
+| Unix socket off | none | none |
 
 | Condition today | Remote table today | Address today |
 |-----------------|--------------------|---------------|
-| Length-prefixed filling on | Hand-written length prefix | `127.0.0.1:0` (port chosen by the bind) |
-| That filling off, Connect filling on | Connect table | empty address |
-| Both off | none | none |
+| Present gRPC listener on | Hand-written HTTP listener | `127.0.0.1:0` (port chosen by the bind) |
+| That listener off | none | none |
 
 Slot 0 is always the in-process table, with a null address.
 
@@ -1121,29 +1124,21 @@ The formatted addresses are checked against the size of the stack buffer. A trun
 
 ```mermaid
 flowchart TD
-  build[Build flags from the selected config]
-  s0[Slot 0 local]
-  q{datagram filling on?}
-  u{local-socket filling on?}
-  s1q[Slot 1 datagram filling]
-  s1u[Slot 1 local-socket filling]
-  s1x[Slot 1 empty]
-  t{length-prefixed filling on?}
-  c{Connect filling on?}
-  s2t[Slot 2 length-prefixed filling]
-  s2c[Slot 2 Connect filling]
-  s2x[Slot 2 empty]
+  build[Build flags from the selected profile]
+  s0[Local link, in-process carrier]
+  u{unix socket on?}
+  s1u[Inter-process link, unix socket]
+  s1x[Inter-process link empty]
+  t{present gRPC listener on?}
+  s2t[Remote link, gRPC listener]
+  s2x[Remote link empty]
   build --> s0
-  build --> q
-  q -->|yes| s1q
-  q -->|no| u
+  build --> u
   u -->|yes| s1u
   u -->|no| s1x
   build --> t
   t -->|yes| s2t
-  t -->|no| c
-  c -->|yes| s2c
-  c -->|no| s2x
+  t -->|no| s2x
 ```
 
 ### 2.6.5 The local link
@@ -1152,205 +1147,29 @@ flowchart TD
 
 This filling exists so a library body and a test can target "another row in this process" with the same `vedam_node_call` they would use for a socket, and so the local slot has a real operations table for `vti_open`.
 
-### 2.6.6 A present inter-process filling
+### 2.6.6 The inter-process filling
 
-This is one filling of the inter-process link, not the link itself. The operations table is the hook. Another byte stream can occupy the same link. The layout below is what this filling sends today. A deployment is not required to keep it.
+The inter-process filling is a stream socket on this machine. The path is `$XDG_RUNTIME_DIR/vedam/vedamd.sock` when that variable is set, and `/tmp/vedam-<uid>/vedamd.sock` otherwise. The directory is private to the account. The socket name does not include the process id.
 
-Compiled only when the queue flag is on. Four workers block in `poll` on the listen queue and a wake pipe. Accept is not implemented. The listen path creates the POSIX queue and starts the workers. Connect opens the peer queue write-only and a private reply queue. Call sends one request and waits up to 5000 milliseconds for the matching reply id.
+Each link holds a pointer array of carriers. A carrier or a connection appends a pointer. A call uses the descriptor it already holds. Open walks that array for a kind. Accept and connect append. Close of a caller-owned connection clears that slot before the descriptor is freed.
 
-Integers are big-endian. The request magic is `0x564d5131`. The reply magic is `0x564d5152`.
+The record on the socket is the 16-byte class UUID, the verb id, and one gRPC message. The message carries its own length. There is no second length in front of that message. The class comes from the UUID. The verb is the name the remote procedure already uses for that call. Origin is external. The body is `vedam.v1.Message`. Every carrier that enters the node uses that same entry.
 
-Request, `N` the reply-name length, `B` the protobuf body length:
+The listen thread accepts the next connection while one connection is served. The accepted descriptor holds the socket, its own buffer, and its own codec workspace. The path is read, dispatch, encode once, and write. The host copies that record and does not read its fields. A later gRPC or Connect carrier passes the same UUID, the same verb, and those same message bytes into the same entry.
 
-| Offset | Size | Field |
-|--------|------|--------|
-| 0 | 4 | magic `0x564d5131` |
-| 4 | 4 | request id |
-| 8 | 4 | verb |
-| 12 | 16 | row UUID |
-| 28 | 4 | origin |
-| 32 | 4 | `N` |
-| 36 | `N` | reply-name bytes, no trailing NUL |
-| 36+`N` | 4 | `B` |
-| 40+`N` | `B` | `vedam.v1.Message` |
+The remote carrier that speaks HTTP today remains the present gRPC listener. Connect is not a second slot of that kind. It stays unregistered until a later commit.
 
-Reply:
+### 2.6.7 The ring
 
-| Offset | Size | Field |
-|--------|------|--------|
-| 0 | 4 | magic `0x564d5152` |
-| 4 | 4 | request id |
-| 8 | 4 | `B` |
-| 12 | `B` | message |
+The ring is a fixed first-in, first-out of records, allocated when the ring is created. Empty means the read index and the write index are equal. Full means the distance between them is the slot count. A push that loses a race returns try-again and changes nothing. The ring itself does not drop a record.
 
-A frame shorter than 40 bytes, or a request magic mismatch, is rejected. An unknown UUID is a distinct unpack failure from a truncated frame. The worker that owns the listen queue runs the verb and writes one reply on a send handle opened once and reused. The POSIX message length is the whole frame. It is not an extra field inside the frame.
+### 2.6.8 Events
 
-The queue name `/vedam.` plus the process id is the listen name. The reply name is private to the connector. Mode on create is owner read and write. A connector that cannot open the listen name for send fails the call. That failure is a transport status, not a lock restart.
+Events sit on that ring. Many event queues may be open. Open allocates one slot per event id, and the id is the index of that slot. Dispatch runs the callbacks of that id in the order they were registered. An id whose callback list is empty drops that record, and dispatch continues with the next record. A callback returns without posting, waiting, or dispatching.
 
-```mermaid
-sequenceDiagram
-  participant C as Connector thread
-  participant Q as Listen queue
-  participant W as Worker
-  participant R as Reply queue
-  C->>Q: request frame
-  W->>Q: receive
-  W->>W: vii_dispatch
-  W->>R: reply frame
-  C->>R: wait up to 5000 ms for the request id
-```
+### 2.6.9 The bus
 
-### 2.6.7 Listen on the present datagram filling
-
-Listen allocates a context with the three queue handles and the wake pipe set to the empty sentinel.
-
-The name is the address argument when it is non-empty. Otherwise it is `/vedam.` plus the process id, the same text init already formatted. The name must fit 64 bytes.
-
-The listen path then:
-
-1. Allocates four worker memories, and a codec workspace in each.
-2. Creates a wake pipe.
-3. Opens the POSIX queue for read, creating it if needed, with a message size that holds one codec buffer.
-4. Starts four threads. Each blocks in `poll` on the wake pipe and the queue descriptor.
-5. Marks the context listening.
-
-Accept is not implemented. Callers do not accept a queue. A sender opens the listen name itself.
-
-Stop writes a byte to the wake pipe, joins the workers, and closes the queue. A worker that sees the wake byte drains the pipe and continues the loop, and exits when the stop flag is set. A worker that sees a poll error other than `EINTR` exits.
-
-### 2.6.8 Dial and call on the present datagram filling
-
-Connect opens the peer queue write-only and creates a private reply queue. The reply name is stored in the context. The listen name is not opened for read by the connector.
-
-A call:
-
-1. Rejects a listen context used as a client, and a positive count with a null list.
-2. Increments `next_id`, skipping 0 so an id of 0 is never a live request.
-3. Packs the frame described in section 2.6.6 into the context encode buffer.
-4. Sends it on the peer queue. A send error is failure.
-5. Polls the reply queue for 5000 milliseconds. A timeout or a poll error is failure.
-6. Receives one datagram. A short read is failure. A frame that is not a reply is failure.
-7. If the id does not match, keep polling. The 5000 milliseconds is the timeout of each poll, not a budget summed across mismatches.
-8. On a match, decode into the caller's message and return the status the reply carried.
-
-The connector does not hold a Wait-Die lock across steps 4 through 8. Those steps run only when `vedam_node_call` allowed the send.
-
-### 2.6.9 The worker of the present datagram filling
-
-Each worker owns `rx` and `enc` buffers of the codec size, and a codec memory. It also keeps one reply-send handle, opened on the first reply name and reused while the name stays the same.
-
-1. Poll the wake pipe and the listen queue with no timeout.
-2. A wake byte is drained and the loop continues.
-3. A receive error of `EAGAIN` or `EINTR` continues. Any other receive error exits.
-4. Unpack. A frame shorter than 40 bytes, or a bad magic, is ignored or answered as a bad frame according to the unpack result. An unknown UUID is a distinct failure from a short frame.
-5. The unpacked message uses the worker's codec memory as the attribute storage. The verb comes from the frame. The worker overwrites origin to external before dispatch. The frame may still carry the word the sender wrote. The class id, major, and minor come from the UUID map.
-6. Dispatch.
-7. Pack a reply with the request id and send it on the reply name from the request.
-
-The worker's dispatch is a new thread, so it is a new attempt. Its locks are the server's locks. The client's locks, if the client is another process, are a different map.
-
-```text
-connector                         worker
-   | pack request                    |
-   | send listen queue ------------> | receive
-   |                                 | dispatch
-   |                                 | pack reply
-   | poll reply queue <------------- | send reply name
-   | match id                        |
-```
-
-### 2.6.10 How the present datagram filling is opened
-
-The listen open is `vplatform_mq_open_recv` with a maximum of 10 messages and a message size of 8192, the codec buffer. The POSIX open is create, read-only, and non-blocking, mode owner read and write (`0600`). An existing name is not unlinked first. A name that already exists is opened. If its attributes disagree with the requested size, the operating system rejects the open and listen fails.
-
-The connector's peer open is send-only on that same name. It does not create the queue. Connect fails when nothing is listening.
-
-The reply open creates a fresh receive queue and writes the name into the connector's buffer. That name is what the request frame carries. Close of a send handle does not unlink. Close of a receive handle unlinks the name it was given, so process exit through `vti_close` removes the listen name and the reply name.
-
-A message is one datagram. The length is the return of the receive, not a field the platform adds. The frame's own length fields are inside those bytes, as section 2.6.6 lays out. A send longer than 8192 cannot be queued. Pack fails before the send when the frame would exceed the encode buffer, which is the same 8192.
-
-The receive is non-blocking at the queue, and the worker blocks in `poll` instead. That split is why a stop byte on the wake pipe can interrupt a worker that would otherwise sit inside a blocking receive. The worker sees the wake, drains it, and checks the stop flag.
-
-### 2.6.11 Bytes of one present datagram request
-
-Take a reply name of 16 bytes, `vedam.reply.0001`, and a protobuf body of 20 bytes. `N` is 16. `B` is 20. The header length is 36 + 16 + 4 = 56. The frame is 76 bytes.
-
-| Offset | Bytes | Meaning |
-|--------|-------|---------|
-| 0 | `56 4d 51 31` | Magic `0x564d5131`, the characters `VMQ1` |
-| 4 | request id | For example `00 00 00 01` for id 1 |
-| 8 | verb | Get is 1, so `00 00 00 01` |
-| 12 | 16 | Row UUID, the version-5 id from the model line |
-| 28 | origin | External is 0, so `00 00 00 00` |
-| 32 | `00 00 00 10` | Name length 16 |
-| 36 | 16 | The reply name, no trailing NUL |
-| 52 | `00 00 00 14` | Body length 20 |
-| 56 | 20 | The message |
-
-The reply is shorter. Magic `0x564d5152` is `VMQR`. Then the same request id, then the body length, then the message. Twelve bytes of header, plus the body. A connector that receives a reply whose id is not the id it just sent leaves it and polls again. It does not dispatch that reply as a call.
-
-Integers are big-endian on both frames. A little-endian host still writes them with the shift in `put_u32`. A peer that shares the struct layout of the host instead of this layout is not a Vedam queue peer.
-
-### 2.6.12 A datagram the worker rejects
-
-| Bytes | Result |
-|-------|--------|
-| Shorter than 40 | Unpack returns −1. The worker does not dispatch. |
-| Magic not `VMQ1` | Same. |
-| UUID not in the map | Unpack returns −2 after it has parsed the name, so the failure is distinct. |
-| Name length 0, or name length that does not fit the name buffer | −1 |
-| Body length that runs past the datagram | −1 |
-| Protobuf that does not parse | −1, from the codec |
-| More attributes than the 32 prepared slots | Buffer overflow from the codec, which unpack turns into −1 |
-
-After unpack, the worker has three outcomes. A return of −2 means the UUID is not in the map. The worker sends a reply with not implemented, an empty attribute list, and the request id, and it does not dispatch. A return of −1 means the frame or the protobuf is unusable. The worker drops it and waits for the next datagram. No reply is sent, because a broken frame may not have a reply name that is safe to write. A return of 0 with a decode status other than success skips dispatch and still sends a reply carrying that status. A return of 0 with success arms the write watch, dispatches, and sends the reply. A verb the row refuses is this last path: dispatch runs, the verb check returns not implemented, and the reply carries that code.
-
-The 40-byte minimum is 36 bytes of fixed header plus a 4-byte body length when the name length is 0. The unpack then rejects a name length of 0, so a 40-byte frame still fails. The minimum that can succeed has a non-empty reply name. The 40-byte test is the early reject, not the success minimum.
-
-### 2.6.13 What the worker does with one datagram
-
-```text
-receive
-  unpack
-    -2 unknown UUID -> reply NOT_IMPLEMENTED, no dispatch
-    -1 broken frame -> drop, no reply
-     0 and decode failed -> reply that status, no dispatch
-     0 and decode ok -> watch, dispatch, reply, unwatch
-```
-
-The reply send handle is opened the first time a reply name is used and kept while the next reply name matches. A different name closes and reopens. The handle is a send-only open of a queue the connector created. If that open fails, the verb has already run. The worker cannot undo it. The connector times out. This is why a body must tolerate a caller that never sees the reply, and why a body that needed a reply to commit would be the wrong shape. The present bodies return a status. They do not wait for the connector to acknowledge the reply.
-
-### 2.6.14 When the present datagram filling fails
-
-| Observation | Status |
-|-------------|--------|
-| Descriptor is a listen context, or the message is null | Invalid parameter |
-| Pack fails, including a missing UUID | Invalid parameter |
-| Send on the peer queue fails | Failure |
-| Reply poll times out or errors | Failure |
-| Reply magic or length is wrong | Failure |
-| Reply id does not match | Keep waiting until the poll budget |
-| Peer dispatch returns not found | That status, in the reply body |
-
-A timeout does not cancel the worker. The worker may still run the verb and send a reply the connector will not read. The next call on the connector uses a new id. An old reply with the previous id is skipped when it arrives during a later wait, and the later wait's poll may then expire. Callers that share one connector descriptor from two threads are outside what this filling locks. The context has one encode buffer and one id counter.
-
-### 2.6.15 Another present inter-process filling
-
-This is another filling the build may place on the inter-process link. It uses a local socket and the same temporary framing as the present remote filling. A later inter-process filling does not have to use this socket or this framing.
-
-Compiled when the Unix socket flag is on. It binds an `AF_UNIX` path, listens, and uses the same HTTP pool and the same 5-byte framing as TCP. The helpers that bind, unbind, and exchange HTTP live in `src/vta/grpc/http.cc` and are compiled when either TCP or the Unix socket is on. The TCP operations table itself is compiled only when TCP is on. A build with the Unix socket and without TCP therefore still links `vti_grpc_unbind` and the pool, and does not link the TCP operations table.
-
-Close unlinks the socket path. The path at init is `/tmp/vedamd.` plus the process id plus `.sock`, when this slot is the inter-process slot.
-
-### 2.6.16 Local-socket filling, listen path
-
-The operations table is a second listen path onto the same HTTP pool and the same codec. The socket is `AF_UNIX` and `SOCK_STREAM`. Bind copies the path into `sun_path`. Listen backlog is 16. An empty path is invalid parameter. Bind or listen failure closes the socket and listen returns failure.
-
-Close unlinks the path after the pool stops, so the next process can bind the same name.
-
-The present Unix-domain listen starts the pool and does not allocate a codec workspace on the slots. The TCP listen does that allocation after the pool starts. A slot whose workspace pointer is null fails the codec, and the worker answers with digit 12 and an empty body. The framing, the path shape, and the pool are the same. The workspace is the difference in the two listen functions.
-
-Init uses this filling for slot 1 only when the queue flag is off and this flag is on. The path is then `/tmp/vedamd.` plus the process id plus `.sock`.
+The bus is a separate library. It holds one ring per priority. One credit is one slot, and the credit limit is at most the slot count. Return mode reports the ring full when no credit remains. Drop-oldest reuses the oldest slot for the new record and leaves the credit count unchanged. If that reuse does not finish, the old record stays. A lost race leaves the ring and the credit count as they were. An ordered ring releases the next sequence, up to that ring's window. An unordered ring returns the oldest packet on the highest priority that has one. A mix of the two keeps both behaviours. Pop reports the credits that pop released, which is one.
 
 ### 2.6.17 A present remote filling
 
@@ -1552,31 +1371,31 @@ The workspace is not on the caller's stack. A library body that runs on the serv
 
 ### 2.6.30 The two maps built at init
 
-Local calls do not use these maps. A queue frame and an HTTP path do. `vti_class_uuid_map_init` builds both, once, after the lock map opens and before any listener accepts. Failure is no memory, or uninitialised if the node pointer is missing. Init treats that as a reason to roll back.
+Local calls do not use these maps. A unix-socket record and an HTTP path do. `vti_class_uuid_map_init` builds both, once, after the lock map opens and before any listener accepts. Failure is no memory, or uninitialised if the node pointer is missing. Init treats that as a reason to roll back.
 
-The UUID map is a hash from 16 bytes to a hit record. The hit holds the class id, the major, and the minor. The key is the version-5 UUID of the model line, not the text of the line. Lookup of a null pointer, or a null output, is invalid parameter. Lookup before the map exists is uninitialised. Lookup of 16 bytes that are not in the table is not implemented. That is the code the queue worker turns into a reply. The HTTP path turns an unknown service name into digit 12 without calling that UUID function. The service map is the HTTP path's table.
+The UUID map is a hash from 16 bytes to a hit record. The hit holds the class id, the major, and the minor. The key is the version-5 UUID of the model line, not the text of the line. Lookup of a null pointer, or a null output, is invalid parameter. Lookup before the map exists is uninitialised. Lookup of 16 bytes that are not in the table is not implemented. That is the code the unix-socket serve path turns into a reply. The HTTP path turns an unknown service name into digit 12 without calling that UUID function. The service map is the HTTP path's table.
 
 The service map is a hash from the service name string to the same kind of hit. The name is the package and the service the generator emitted. The method is not part of the key. The method is parsed separately into a verb. A service that exists and a method that does not is not implemented from the verb parse, after the service lookup has already succeeded.
 
 Both maps store their hit records in one allocation each, `uuid_hits` and `service_hits` on the node, so finish is one free of the records and one destroy of the hash. Destroy frees the hash nodes. It does not free the hit array. Finish frees the array. The call path does not insert. A peer cannot add a row by sending a new UUID. A new row is a regenerated table and a new process.
 
-`vti_class_uuid_bytes` is the other direction, used when a queue request is packed. It returns the 16 bytes for a class id, or null when the id has no line. Pack treats null as failure. The HTTP client uses the service name for that class id and major, and a null name is not implemented before any socket write.
+`vti_class_uuid_bytes` is the other direction, used when a unix-socket request is packed. It returns the 16 bytes for a class id, or null when the id has no line. Pack treats null as failure. The HTTP client uses the service name for that class id and major, and a null name is not implemented before any socket write.
 
 The maps are the reason a filling does not contain a switch on a row. The bytes select a hit. The hit selects a class id. The class id selects `vii_classes[id]`. Adding a row adds a seed in the generated file and a slot in the class table. It does not add a branch in the worker loop.
 
 ### 2.6.31 Call timeline on the inter-process link
 
-The steps below are the present datagram filling of the inter-process link. A different filling of that link still enters at dispatch and still uses `vi_msg_t`. Only the bytes between the caller and the worker change.
+The steps below are the present unix-socket filling of the inter-process link. A different filling of that link still enters at the same serve entry and still uses `vi_msg_t`. Only the bytes between the caller and the connection change.
 
-1. Steps 1–2 of the local get, but the descriptor's link is inter-process and the attempt is not held. A body that still holds locks must not be the caller. An application calling the queue directly is already outside an attempt.
-2. `vti_call` hits the queue call hook.
-3. The connector builds the request frame, including a fresh request id and the reply-queue name, then the protobuf body.
-4. A worker wakes, checks magic and length, maps the UUID, decodes into its codec memory, overwrites origin to external, and calls `vii_dispatch`. The frame may still carry the word the sender wrote.
-5. That dispatch is a new thread, so it is a new attempt, with its own locks in the worker's process. It is not the connector's process. Each process has its own node and its own lock map.
-6. The worker encodes the reply and writes the reply queue.
-7. The connector matches the request id or times out at 5000 milliseconds.
+1. Steps 1–2 of the local get, but the descriptor's link is inter-process and the attempt is not held. A body that still holds locks must not be the caller. An application calling the unix socket directly is already outside an attempt.
+2. `vti_call` hits the unix-socket call hook.
+3. The connector encodes `vedam.v1.Message` once, then writes the 16-byte class UUID, the verb id, and that gRPC message.
+4. A connection thread reads the record, resolves the class from the UUID, sets origin to external, decodes the message, and calls `vii_dispatch`.
+5. That dispatch is a new thread, so it is a new attempt, with its own locks in the listener's process. It is not the connector's process. Each process has its own node and its own lock map.
+6. The connection encodes the reply once and writes the same record shape back.
+7. The connector reads the reply and decodes it into the caller's message.
 
-The lock in step 5 does not synchronise with the connector's threads. It synchronises with other calls inside the process that owns the listen queue.
+The lock in step 5 does not synchronise with the connector's threads. It synchronises with other calls inside the process that owns the listen socket.
 
 ### 2.6.32 Call timeline on the remote link
 
@@ -1602,7 +1421,7 @@ Each link is the five hooks: close, listen, accept, connect, and call. A get is 
 
 On the local link the application buffer is the memory the body writes. The call hook is dispatch on this thread. The call passes that buffer straight through. One thread runs it. Locks are taken and released around the body.
 
-On the inter-process link the call hook encodes once, waits, and decodes once into the caller's buffer. The present datagram filling uses a queue and a reply name so the worker can answer without a connection. A build may leave that filling unused. The worker has its own scratch. The call uses two threads, and when the filling crosses a process it uses two lock maps.
+On the inter-process link the call hook encodes once, waits, and decodes once into the caller's buffer. The present unix-socket filling writes the UUID, the verb, and one gRPC message on a stream connection. A build may leave that filling unused. The connection has its own scratch. The call uses two threads, and when the filling crosses a process it uses two lock maps.
 
 On the remote link the call hook names a service and a method and carries one message. gRPC and Connect are the direction for this link. The present filling writes a length in front of the message and keeps the socket open. A build may leave that filling unused. The worker scratch is the slot. The next get on that descriptor does not connect again.
 
@@ -1968,10 +1787,8 @@ An older attempt that would cycle waits. It does not die. Vedam does not impleme
 | Attributes in one call | 32 | `VEDAM_LOCK_LIST_MAX`, also the codec ceiling. |
 | Ids sorted on the stack | 32 | A longer list would allocate. The list maximum is 32, so the allocate path is the same bound. |
 | Nested write watches | 4 | `vattr_write_watch`. |
-| Queue workers | 4 | Listen. |
+| Unix-socket path | 108 bytes including the terminator the buffer holds | Address format at init. |
 | HTTP workers | 4 | Listen. |
-| Queue name | 64 bytes including the terminator the buffer holds | Address format at init, and the reply name. |
-| Queue call wait | 5000 ms | Connector. |
 | Codec buffer | 8192 bytes | One encode or one decode. |
 | Codec value scratch | 256 bytes per attribute | Server-side text, list, or struct. |
 | Codec key scratch | 256 bytes | Server-side key copy. |
@@ -1995,7 +1812,7 @@ The lock map does not use the convenience insert that grows under a single lock.
 
 ### 2.7.23 The other containers
 
-The `src/ds` tree also has a doubly linked list, a stack, a queue, a key-value helper over the hash, a singleton index, and a small index. They are available to rows. The lock map uses the hash and the list link inside the hash node. It does not use the stack or the queue for locks. The present fillings use a POSIX queue or a socket, not `vds_queue`, for bytes on the wire. A later filling brings its own wait.
+The `src/ds` tree also has a doubly linked list, a stack, a queue, a key-value helper over the hash, a singleton index, and a small index. They are available to rows. The lock map uses the hash and the list link inside the hash node. It does not use the stack or the queue for locks. The present inter-process filling uses a unix socket, not `vds_queue`, for bytes on the wire. Events and the bus use the ring in section 2.6.7. A later filling brings its own wait.
 
 A container does not lock itself. The caller holds whatever exclusion the object needs. The map gate is that exclusion for the hash inside the lock map. A library body that stores its own hash uses its attribute lock as that exclusion, by running only while the attempt holds it.
 
@@ -2049,7 +1866,7 @@ The drawings in this chapter are control or data, not decoration. Each one is th
 | Dispatch, with and without Wait-Die | 2.4.3 | Uninitialised, bad message, re-entry, body |
 | A body sending local and remote | 2.4.5 | Join versus failed precondition |
 | Init and rollback | 2.5.1 | Publish, then listeners, then the internal create |
-| Present inter-process request and reply | 2.6.6 | Listen queue, worker, reply queue |
+| Present inter-process record | 2.6.6 | Carrier array, unix socket, UUID, verb, gRPC message |
 | Which filling a build attaches | 2.6.4 | One table for the inter-process link, one table for the remote link |
 | Attempt states | 2.7.1 | Taking, running, restart, failed, done |
 | Die of the younger attempt | 2.7.20 | Earlier holds dropped, contended lock kept |
@@ -2061,7 +1878,7 @@ A box that says "everything else" is not used. If a later edit adds a step, the 
 
 ### 2.8.3 What remains outside this chapter
 
-The purpose of each row, grants, and the durable log are not specified here. [Interfaces](../interfaces/interfaces.md) lists placeholder rows and the build classes. Part I remains the mission and the motivation.
+The purpose of each row, grants, and the durable log are not specified here. [Interfaces](../interfaces/interfaces.md) lists placeholder rows and the build profiles. Part I remains the mission and the motivation.
 
 [^ww-mutex]: Wound/Wait deadlock-proof mutex design, Linux kernel documentation, <https://docs.kernel.org/locking/ww-mutex-design.html>. Vedam implements the die rule only.
 

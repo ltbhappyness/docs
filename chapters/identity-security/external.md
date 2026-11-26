@@ -5,7 +5,7 @@ description: "account-owner view of identity, grants, threats, acceptable use, a
 tags: [design-spec]
 generated:
   by: process:ltbh-vedam
-  at: 2026-11-18T22:35:00+05:30
+  at: 2026-11-26T22:30:00+05:30
 ---
 
 # 12. Identity, security, and terms
@@ -56,7 +56,7 @@ Audience metadata on events must survive agent handoff. Dropping it is a protoco
 
 Machine subjects: hardware attestation where possible. Software-resident uniqueness remains open.
 
-Compute, training, and heavy collectives require **explicit** Compute Create / Update. Thermal and duty-cycle Events are visible to the owner. Class E uses NN remotely.
+Compute, training, and heavy collectives require **explicit** Compute Create / Update. Thermal and duty-cycle Events are visible to the owner. Profile E uses NN remotely.
 
 ---
 
@@ -90,7 +90,7 @@ Forced output, forced memory, forced amnesia, and severed embodiment are named a
 | Sybil | Personhood nullifier / attestation |
 | Quantum-era crypto | liboqs path; timeline open |
 | App-store / ISP censorship | Content-addressed replication; not a complete defence |
-| Class E XSS talking to local node | Bind defaults: UDS/localhost, origin checks; policy in Engineering |
+| Profile E XSS talking to local node | Bind defaults: UDS/localhost, origin checks; policy in Engineering |
 | Attention-economy apps | Substrate refuses the APIs; apps may still be rude — honest gap if the owner installs them |
 
 Adversaries against the four conditions (network, consensus, identity, crypto, platform, plutocratic, attention, machine-coercion) are the catalogue to keep filling; this chapter is the owner translation.
@@ -103,11 +103,11 @@ Errors are **Events**, not tickets in a file. The owner (or their Ops subscriber
 
 ---
 
-## 12.9 Plugins, Class E, upgrades
+## 12.9 Plugins, profile E, upgrades
 
 Plugin install requires signed artifacts; revocation is owner-visible System/Plugin Read.
 
-Class E / browser: treating the local node as a powerful backend is an XSS-shaped risk. Default bind is local and origin-restricted.
+Profile E / browser: treating the local node as a powerful backend is an XSS-shaped risk. Default bind is local and origin-restricted.
 
 **Upgrades:** `System.Update` after Ops qualify events. Default on phones and personal PCs: **account-owner consent**. Builder/archivist nodes may set auto-apply. Self-heal is not silent worldwide push.
 

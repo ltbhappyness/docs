@@ -1,16 +1,16 @@
 ---
 type: Chapter
 title: Interfaces
-description: Northbound calls, transport hooks, node classes, and placeholder rows for verticals.
+description: Northbound calls, transport hooks, node profiles, and placeholder rows for verticals.
 tags: [design-spec]
 generated:
   by: process:ltbh-vedam
-  at: 2026-11-18T21:10:00+05:30
+  at: 2026-11-26T21:40:00+05:30
 ---
 
 # 3. Interfaces
 
-[Part II](../architecture/design.md) is the design of any node. This part is the edge an application uses, the hooks a transport fills in, how a build chooses a class, and the rows the tree currently has. Those rows are placeholders. Their product meaning is not settled, and none of them owns the others.
+[Part II](../architecture/design.md) is the design of any node. This part is the edge an application uses, the hooks a transport fills in, how a build chooses a profile, and the rows the tree currently has. Those rows are placeholders. Their product meaning is not settled, and none of them owns the others. A profile is the build letter. A vertical stays a class.
 
 ## 3.1 Northbound
 
@@ -22,7 +22,7 @@ Watches return once when the watch is registered. A later change is a separate s
 
 ## 3.2 Transport hooks
 
-Each link slot is an operations table of five hooks: close, listen, accept, connect, and call. The local slot is the local hook. The inter-process slot is the inter-process hook. The remote slot is the remote hook. There is no fourth link. A class may still say which filling flags are on. The queue layout and the hand-written length prefix are present fillings a build may leave unused. gRPC is a remote procedure call that writes a length in front of the message. Connect carries the same service and method on an ordinary web request. Those two forms are the direction for the remote link.
+Each link holds a pointer array of carriers. A carrier or a connection appends a pointer. A call uses the descriptor it already holds. There is no fourth link. A profile may still say which carriers are compiled. The inter-process record is the 16-byte class UUID, the verb, and one gRPC message. The host copies that record and does not read its fields. gRPC is a remote procedure call that writes a length in front of the message. Connect carries the same service and method on an ordinary web request. Those two forms replace the present fillings later and call the same entry.
 
 | Hook | When it runs |
 |------|----------------|
@@ -38,19 +38,19 @@ The shared socket helpers are compiled when the local-socket filling or the leng
 
 Addresses used at start are formed inside the node. They are not taken from the environment.
 
-## 3.3 Classes of build
+## 3.3 Profiles of build
 
-A class is a `.config` selection, not a different platform. The committed `.config` is class C. A configure reads that file. A missing file fails the configure. A bypass path may be passed for one configure and is not written back over `.config`. Sample files for classes A through E live beside the schema. The root build file does not name those samples. A later container may replace `.config` or pass a bypass. That container is not part of this repository.
+A profile is a `.config` selection, not a different platform. The committed `.config` is profile C. A configure reads that file. A missing file fails the configure. A bypass path may be passed for one configure and is not written back over `.config`. Sample files for profiles A through E live beside the schema. The root build file does not name those samples. A later container may replace `.config` or pass a bypass. That container is not part of this repository. A profile is the build letter. A vertical stays a class.
 
-| Class | Role in the build | What it does not do |
-|-------|-------------------|---------------------|
+| Profile | Role in the build | What it does not do |
+|---------|-------------------|---------------------|
 | A | Full host libraries, all ordinary links, the daemon. | It is not a different call shape. |
 | B | The same host shape as A. | It is not a second protocol. |
-| C | The default host: queue, TCP, and the local socket, plus the daemon. | It does not include the compiler path. |
-| D | Host libraries with the byte links off. | It does not listen on a queue or a socket. |
+| C | The default host: the unix socket, TCP, and the local call, plus the daemon. | It does not include the compiler path. |
+| D | Host libraries with the byte links off. | It does not listen on a socket. |
 | E | A WebAssembly build of the libraries. No daemon, no lock, no byte links. | It does not run on the machine that merely hosts the page. |
 
-Class E uses `emcc` from `PATH`, or from a path given on the configure command. If neither is set, configure fails and names `emcc`. The repository does not store a machine path and does not download a compiler. The module exports `vedam_init`. It does not use threads and it is not a standalone module. A page instantiates it and calls that function. The host that served the page does not.
+Profile E uses `emcc` from `PATH`, or from a path given on the configure command. If neither is set, configure fails and names `emcc`. The repository does not store a machine path and does not download a compiler. The module exports `vedam_init`. It does not use threads and it is not a standalone module. A page instantiates it and calls that function. The host that served the page does not.
 
 ## 3.4 Rows in the tree today
 

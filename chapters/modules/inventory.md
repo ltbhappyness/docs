@@ -6,7 +6,7 @@ tags: [design-spec]
 status: draft
 generated:
   by: process:ltbh-vedam
-  at: 2026-09-27T13:40:00Z
+  at: 2026-11-26T21:40:00+05:30
 ---
 
 # 11. Module inventory
@@ -28,7 +28,7 @@ NN generate / train / infer / distribute are **platform libraries**. Account-own
 | **vedamd** | C daemon: optional daemonise, then `vedam_init`, wait, `vedam_deinit` |
 | **codegen** | YAML and Jinja write the headers and the published messages ([Interfaces — Northbound](../interfaces/interfaces.md#31-northbound)) |
 
-Mandatory plugin set is small so Class C–E stay first-class. Optional plugins (NN, cloud adapter, Ops adapters, GPU offload) load on capability and account-owner Update.
+Mandatory plugin set is small so profiles C–E stay first-class. Optional plugins (NN, cloud adapter, Ops adapters, GPU offload) load on capability and account-owner Update.
 
 ---
 
@@ -269,7 +269,7 @@ Validator selection MVP: capability + willingness + reputation + proof-of-person
 
 ## 11.H NN and vedam-ccl
 
-Platform libraries: **generate, train, infer, distribute**. Shards across many nodes. One phone is not a 1B-parameter box. Class E **uses** NN; it does not run training.
+Platform libraries: **generate, train, infer, distribute**. Shards across many nodes. One phone is not a 1B-parameter box. Profile E **uses** NN; it does not run training.
 
 **vedam-ccl:** hood over NVLink / UEC / libfabric / IB / CUDA when present; else overlay Send/Recv + multicast-like fanout. CPU-only mandatory.
 
@@ -303,7 +303,7 @@ Plugin signing: Part V.
 
 ## 11.K Build of libraries and vedamd
 
-Implementation SoT: `vedam/` (C libraries, plugins, proto, codegen, `vedamd`, tests, defconfig). CMake **must parse** `defconfig.class-a`…`e` and gate `add_subdirectory`. Presets: host debug, sanitizer, Class C default, cross ARM, Class E WASM. `CMAKE_EXPORT_COMPILE_COMMANDS` on.
+Implementation SoT: `vedam/` (C libraries, plugins, proto, codegen, `vedamd`, tests, defconfig). CMake **must parse** `defconfig.profile-a`…`e` and gate `add_subdirectory`. Presets: host debug, sanitizer, profile C default, cross ARM, profile E WASM. `CMAKE_EXPORT_COMPILE_COMMANDS` on.
 
 Packaging: source + recipes + OTA; no shipped fat-binary requirement. Cross: `tools/cross/`; deb/tarball/AAR/IPA/WASM.
 

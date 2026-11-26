@@ -9,11 +9,11 @@ Reading order is also listed on [vedam.md](../vedam.md). Files use semantic name
 
 # Part II — Architecture
 
-* [Design](architecture/design.md) - One message, three links, and the Wait-Die lock of one Vedam node.
+* [Design](architecture/design.md) - One message, three links, the carrier array, and the Wait-Die lock of one Vedam node.
 
 # Part III — Interfaces
 
-* [Interfaces](interfaces/interfaces.md) - Northbound calls, transport hooks, node classes, and placeholder rows for verticals.
+* [Interfaces](interfaces/interfaces.md) - Northbound calls, transport hooks, node profiles, and placeholder rows for verticals.
 
 # Part IV — Modules
 

@@ -5,7 +5,7 @@ description: "CMake, defconfig, Nix, tests, event-log, ops module, testnet, and 
 tags: [design-spec]
 generated:
   by: process:ltbh-vedam
-  at: 2026-11-18T22:35:00+05:30
+  at: 2026-11-26T21:40:00+05:30
 ---
 
 # 13. Engineering
@@ -31,15 +31,15 @@ How the Design Spec is built, tested, operated, and scaled. Libraries remain the
 
 Linux-framework-like flow:
 
-- `config/defconfig.class-a` … `class-e` as Kconfig-style feature sets.
+- `config/defconfig.profile-a` … `profile-e` as Kconfig-style feature sets.
 - CMake **must parse** them into `vedam_config.h` and gate optional sources (plan documented in `vedam/config/README.md`; not fully wired yet — [Open questions](../governance/open-questions.md)).
-- Presets: host debug, sanitizer, Class C default, cross ARM, Class E WASM.
+- Presets: host debug, sanitizer, profile C default, cross ARM, profile E WASM.
 - `CMAKE_EXPORT_COMPILE_COMMANDS` for clangd.
 - Tooling: clang-format, clang-tidy, ASan/UBSan/TSan jobs, optional cppcheck.
 - **Nix flakes** for reproducible CI.
 - **Optional Yocto/OE** later for IoT images — not an HLA blocker.
 - Codegen is a **CMake custom command** from YAML. Public headers and `proto/vedam/` are never hand-edited as the contract.
-- Tests in this tree: `test_ds`, `test_util`, `test_system`, `test_lock_transport`, `test_grpc_read`, `test_verticals`, `test_codec_r8`. Queue tests need permission to open a POSIX message queue. A larger framework can come later.
+- Tests in this tree run under `ctest`. Tests that bind the well-known socket do not run at the same time. A larger framework can come later.
 - No shipped fat-binary requirement: source + recipes + OTA.
 
 ```bash
@@ -50,7 +50,7 @@ cmake --build build
 ctest --test-dir build --output-on-failure
 ```
 
-`.config` is read now. [Design](../architecture/design.md#2511-the-selection-file) describes that selection. Class E is client libraries compiled to WebAssembly, not a requirement to keep **vedamd** running all the time.
+`.config` is read now. [Design](../architecture/design.md#2511-the-selection-file) describes that selection. Profile E is client libraries compiled to WebAssembly, not a requirement to keep **vedamd** running all the time.
 
 ---
 
@@ -100,7 +100,7 @@ Malicious OTA: signature verification mandatory. Mirrors may cache artifacts; no
 
 ## 13.6 Testnet, discovery, CI
 
-Heterogeneous testnet: phones, PCs, optional GPU, Class E browser.
+Heterogeneous testnet: phones, PCs, optional GPU, profile E browser.
 
 **Discovery of a helper `vedamd`:** Unix-domain socket path (documented per OS), optional mDNS on LAN, manual address. vedam.net and chanting **web** try a local helper first, then a chosen peer under the own-credentials invariant. Chanting **mobile** starts its own instance; it does not need to discover `vedamd` unless the account owner chooses a remote helper.
 
@@ -115,9 +115,9 @@ Most subjects will hold **phones, ordinary PCs, browsers, and IoT**, not datacen
 | Class of machine | Memory order of magnitude | Role |
 |------------------|---------------------------|------|
 | Smartphone (average DRAM ~8 GB class; usable after OS often ~2–4 GB) | Gigabytes | **Embeds** the node; chant, keys, small cache; **use** NN remotely |
-| Laptop / light Class C | Tens of GB | Light **vedamd** if headless; otherwise the native app is the node |
+| Laptop / light profile C | Tens of GB | Light **vedamd** if headless; otherwise the native app is the node |
 | Optional GPU node | High tens of GB HBM/GDDR (e.g. 96 GB class accelerators exist; they are **not** the median) | Offload plugin when present |
-| Class E browser | Tab limits | WASM libraries or helper node |
+| Profile E browser | Tab limits | WASM libraries or helper node |
 
 A 1B-parameter model does not “fit in the phone” as the architecture's brain. Sharded generate/train/infer/distribute + vedam-ccl is the path; CPU Send/Recv collectives remain mandatory.
 
